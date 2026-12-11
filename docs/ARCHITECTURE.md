@@ -61,8 +61,10 @@ GoAkt v4 message handling is asynchronous: the message is enqueued into the acto
 | Symbol                           | Span                     | Role    | Attributes                                                  |
 |----------------------------------|--------------------------|---------|-------------------------------------------------------------|
 | `(*PID).doReceive`               | actor.doReceive          | enqueue | received_timestamp, handled_timestamp, handled_successfully |
+| `(*embeddedMailbox).put`         | actor.doReceive          | enqueue (`Tell`, GoAkt v4.6.4+) | received_timestamp, handled_timestamp, handled_successfully |
 | `(*PID).handleReceived`          | actor.process            | handle  | actor.type=pid                                              |
 | `(*grainPID).receive`            | grain.doReceive          | enqueue | received_timestamp, handled_timestamp, handled_successfully |
+| `(*embeddedGrainMailbox).put`    | grain.doReceive          | enqueue (one-way `TellGrain`, GoAkt v4.6.5+) | received_timestamp, handled_timestamp, handled_successfully |
 | `(*grainPID).handleGrainContext` | grain.process            | handle  | actor.type=grain                                            |
 | `(*PID).handleReceivedError`     | (marks active span failed) | —     | handled_successfully=false                                  |
 
@@ -76,6 +78,8 @@ GoAkt v4 message handling is asynchronous: the message is enqueued into the acto
 | `(*PID).SendSync`  | actor.sendSync  | sent_timestamp |
 | `(*PID).BatchTell` | actor.batchTell | sent_timestamp |
 | `(*PID).BatchAsk`  | actor.batchAsk  | sent_timestamp |
+
+Since GoAkt v4.6.4, `ReceiveContext.Tell` and `ReceiveContext.BatchTell` call the unexported `(*PID).tell` and `(*PID).batchTell` instead of `Tell` and `BatchTell`. Both are probed with the same programs. A call that goes through the exported method nests the unexported one and still produces one span.
 
 ### Local grain messaging (System)
 
@@ -93,6 +97,7 @@ GoAkt v4 message handling is asynchronous: the message is enqueued into the acto
 | `(*actorSystem).handleRemoteTell`           | actorSystem.remoteTell        | sent_timestamp                        |
 | `(*actorSystem).handleRemoteAsk`            | actorSystem.remoteAsk         | sent_timestamp                        |
 | `(*actorSystem).remoteTellHandler`          | actorSystem.remoteTellReceive | received_timestamp                    |
+| `(*actorSystem).duplexRemoteTellBatch` (GoAkt v4.6.4+) | actorSystem.remoteTellReceive | received_timestamp         |
 | `(*actorSystem).remoteAskHandler`           | actorSystem.remoteAskReceive  | received_timestamp                    |
 | `(*actorSystem).remoteTellGrain`            | grain.remoteTell              | sent_timestamp                        |
 | `(*actorSystem).remoteAskGrain`             | grain.remoteAsk               | sent_timestamp                        |
@@ -302,12 +307,22 @@ The link is made through the `*ReceiveContext`/`*GrainContext` pointer, which is
 
 The map is updated in the order the calls really happen, which keeps the link exact even though GoAkt pools these objects and reuses a pointer for the next message: a new enqueue replaces the old entry. For `Tell`/`Ask`, both `(*ReceiveContext).build` and `doReceive` run for one message. `build` notes the pointer it built for its goroutine (`goakt_actor_built`) until `doReceive` returns, and `doReceive` for that pointer is left to the build span instead of producing a second one. A handling span whose enqueue was not captured has no parent and appears as its own trace.
 
+Local one-way messages have no such pointer on recent releases: since GoAkt v4.6.4 (`Tell`) and v4.6.5 (`TellGrain` with `WithOneWay`), the default mailbox stores them as values in a slot, and `build`, `doReceive` and `receive` do not run for them. The slot address links them instead:
+
+1. `put` runs on the caller's goroutine and produces the `doReceive` span. `claim`, which it calls, returns the slot, and the span is recorded under it in `goakt_actor_slot_enqueued`.
+2. `take` runs on the dispatcher worker. It empties the slot into the context the message is handled with, and its probes move the record from the slot to that context's pointer in `goakt_actor_enqueued`.
+3. The handling probe finds its parent there, as for any other message.
+
+A stopped actor's mailbox is dropped with the messages still in it, so `take` never runs for them and their records stay behind. If the memory is reused for another mailbox, the next `claim` of the slot replaces the record, or removes it when the message keeps its own context.
+
 ### Context Extraction by Method
 
 | Symbol                            | Context source | `passed_as_arg` | `context_pos` | `context_offset`                |
 |-----------------------------------|----------------|-----------------|---------------|---------------------------------|
 | `(*PID).doReceive`                | ReceiveContext | false           | 2             | DWARF: `ReceiveContext.ctx`     |
 | `(*grainPID).receive`             | GrainContext   | false           | 2             | DWARF: `GrainContext.ctx`       |
+| `(*embeddedMailbox).put`          | Direct arg     | true            | 2             | 0                               |
+| `(*embeddedGrainMailbox).put`     | Direct arg     | true            | 2             | 0                               |
 | `(*actorSystem).handleRemoteTell` | Direct arg     | true            | 2             | 0                               |
 | `(*actorSystem).handleRemoteAsk`  | Direct arg     | true            | 2             | 0                               |
 | `(*actorSystem).Spawn`            | Direct arg     | true            | 2             | 0                               |

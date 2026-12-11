@@ -1,5 +1,5 @@
 # Build stage: compile the GoAkt grains example app
-FROM golang:1.26-bookworm AS builder
+FROM golang:1.27-bookworm AS builder
 
 WORKDIR /build
 

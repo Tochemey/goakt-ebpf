@@ -77,6 +77,7 @@ const (
 	bpfMapGoaktActorPipeTo                               = "goakt_actor_pipe_to"
 	bpfMapGoaktActorPipeToName                           = "goakt_actor_pipe_to_name"
 	bpfMapGoaktActorProcess                              = "goakt_actor_process"
+	bpfMapGoaktActorPutValue                             = "goakt_actor_put_value"
 	bpfMapGoaktActorReSpawn                              = "goakt_actor_re_spawn"
 	bpfMapGoaktActorReceiveCtxBuild                      = "goakt_actor_receive_ctx_build"
 	bpfMapGoaktActorReinstateNamed                       = "goakt_actor_reinstate_named"
@@ -112,6 +113,7 @@ const (
 	bpfMapGoaktActorSendAsync                            = "goakt_actor_send_async"
 	bpfMapGoaktActorSendSync                             = "goakt_actor_send_sync"
 	bpfMapGoaktActorShutdown                             = "goakt_actor_shutdown"
+	bpfMapGoaktActorSlotEnqueued                         = "goakt_actor_slot_enqueued"
 	bpfMapGoaktActorSpawnChild                           = "goakt_actor_spawn_child"
 	bpfMapGoaktActorSpawnFromFunc                        = "goakt_actor_spawn_from_func"
 	bpfMapGoaktActorSpawnNamedFromFunc                   = "goakt_actor_spawn_named_from_func"
@@ -122,6 +124,7 @@ const (
 	bpfMapGoaktActorStop                                 = "goakt_actor_stop"
 	bpfMapGoaktActorSystemMetric                         = "goakt_actor_system_metric"
 	bpfMapGoaktActorSystemSpawn                          = "goakt_actor_system_spawn"
+	bpfMapGoaktActorTaken                                = "goakt_actor_taken"
 	bpfMapGoaktActorTell                                 = "goakt_actor_tell"
 	bpfMapGoaktActorTellGrain                            = "goakt_actor_tell_grain"
 	bpfMapGoaktActorUprobeStorageMap                     = "goakt_actor_uprobe_storage_map"
@@ -203,6 +206,8 @@ const (
 	bpfProgUprobeActorSystemStopReturns                  = "uprobe_actorSystem_Stop_Returns"
 	bpfProgUprobeDoReceive                               = "uprobe_doReceive"
 	bpfProgUprobeDoReceiveReturns                        = "uprobe_doReceive_Returns"
+	bpfProgUprobeGrainMailboxPut                         = "uprobe_grainMailboxPut"
+	bpfProgUprobeGrainMailboxTake                        = "uprobe_grainMailboxTake"
 	bpfProgUprobeGrainReceive                            = "uprobe_grainReceive"
 	bpfProgUprobeGrainReceiveReturns                     = "uprobe_grainReceive_Returns"
 	bpfProgUprobeHandleGrainContext                      = "uprobe_handleGrainContext"
@@ -214,6 +219,11 @@ const (
 	bpfProgUprobeHandleRemoteAskReturns                  = "uprobe_handleRemoteAsk_Returns"
 	bpfProgUprobeHandleRemoteTell                        = "uprobe_handleRemoteTell"
 	bpfProgUprobeHandleRemoteTellReturns                 = "uprobe_handleRemoteTell_Returns"
+	bpfProgUprobeMailboxClaimReturns                     = "uprobe_mailboxClaim_Returns"
+	bpfProgUprobeMailboxPut                              = "uprobe_mailboxPut"
+	bpfProgUprobeMailboxPutReturns                       = "uprobe_mailboxPut_Returns"
+	bpfProgUprobeMailboxTake                             = "uprobe_mailboxTake"
+	bpfProgUprobeMailboxTakeReturns                      = "uprobe_mailboxTake_Returns"
 	bpfProgUprobePidMetric                               = "uprobe_pid_Metric"
 	bpfProgUprobePidMetricReturns                        = "uprobe_pid_Metric_Returns"
 	bpfProgUprobePidStop                                 = "uprobe_pid_Stop"
@@ -403,6 +413,8 @@ type bpfProgramSpecs struct {
 	UprobeActorSystemStopReturns                  *ebpf.ProgramSpec `ebpf:"uprobe_actorSystem_Stop_Returns"`
 	UprobeDoReceive                               *ebpf.ProgramSpec `ebpf:"uprobe_doReceive"`
 	UprobeDoReceiveReturns                        *ebpf.ProgramSpec `ebpf:"uprobe_doReceive_Returns"`
+	UprobeGrainMailboxPut                         *ebpf.ProgramSpec `ebpf:"uprobe_grainMailboxPut"`
+	UprobeGrainMailboxTake                        *ebpf.ProgramSpec `ebpf:"uprobe_grainMailboxTake"`
 	UprobeGrainReceive                            *ebpf.ProgramSpec `ebpf:"uprobe_grainReceive"`
 	UprobeGrainReceiveReturns                     *ebpf.ProgramSpec `ebpf:"uprobe_grainReceive_Returns"`
 	UprobeHandleGrainContext                      *ebpf.ProgramSpec `ebpf:"uprobe_handleGrainContext"`
@@ -414,6 +426,11 @@ type bpfProgramSpecs struct {
 	UprobeHandleRemoteAskReturns                  *ebpf.ProgramSpec `ebpf:"uprobe_handleRemoteAsk_Returns"`
 	UprobeHandleRemoteTell                        *ebpf.ProgramSpec `ebpf:"uprobe_handleRemoteTell"`
 	UprobeHandleRemoteTellReturns                 *ebpf.ProgramSpec `ebpf:"uprobe_handleRemoteTell_Returns"`
+	UprobeMailboxClaimReturns                     *ebpf.ProgramSpec `ebpf:"uprobe_mailboxClaim_Returns"`
+	UprobeMailboxPut                              *ebpf.ProgramSpec `ebpf:"uprobe_mailboxPut"`
+	UprobeMailboxPutReturns                       *ebpf.ProgramSpec `ebpf:"uprobe_mailboxPut_Returns"`
+	UprobeMailboxTake                             *ebpf.ProgramSpec `ebpf:"uprobe_mailboxTake"`
+	UprobeMailboxTakeReturns                      *ebpf.ProgramSpec `ebpf:"uprobe_mailboxTake_Returns"`
 	UprobePidMetric                               *ebpf.ProgramSpec `ebpf:"uprobe_pid_Metric"`
 	UprobePidMetricReturns                        *ebpf.ProgramSpec `ebpf:"uprobe_pid_Metric_Returns"`
 	UprobePidStop                                 *ebpf.ProgramSpec `ebpf:"uprobe_pid_Stop"`
@@ -496,6 +513,7 @@ type bpfMapSpecs struct {
 	GoaktActorPipeTo                    *ebpf.MapSpec `ebpf:"goakt_actor_pipe_to"`
 	GoaktActorPipeToName                *ebpf.MapSpec `ebpf:"goakt_actor_pipe_to_name"`
 	GoaktActorProcess                   *ebpf.MapSpec `ebpf:"goakt_actor_process"`
+	GoaktActorPutValue                  *ebpf.MapSpec `ebpf:"goakt_actor_put_value"`
 	GoaktActorReSpawn                   *ebpf.MapSpec `ebpf:"goakt_actor_re_spawn"`
 	GoaktActorReceiveCtxBuild           *ebpf.MapSpec `ebpf:"goakt_actor_receive_ctx_build"`
 	GoaktActorReinstateNamed            *ebpf.MapSpec `ebpf:"goakt_actor_reinstate_named"`
@@ -531,6 +549,7 @@ type bpfMapSpecs struct {
 	GoaktActorSendAsync                 *ebpf.MapSpec `ebpf:"goakt_actor_send_async"`
 	GoaktActorSendSync                  *ebpf.MapSpec `ebpf:"goakt_actor_send_sync"`
 	GoaktActorShutdown                  *ebpf.MapSpec `ebpf:"goakt_actor_shutdown"`
+	GoaktActorSlotEnqueued              *ebpf.MapSpec `ebpf:"goakt_actor_slot_enqueued"`
 	GoaktActorSpawnChild                *ebpf.MapSpec `ebpf:"goakt_actor_spawn_child"`
 	GoaktActorSpawnFromFunc             *ebpf.MapSpec `ebpf:"goakt_actor_spawn_from_func"`
 	GoaktActorSpawnNamedFromFunc        *ebpf.MapSpec `ebpf:"goakt_actor_spawn_named_from_func"`
@@ -541,6 +560,7 @@ type bpfMapSpecs struct {
 	GoaktActorStop                      *ebpf.MapSpec `ebpf:"goakt_actor_stop"`
 	GoaktActorSystemMetric              *ebpf.MapSpec `ebpf:"goakt_actor_system_metric"`
 	GoaktActorSystemSpawn               *ebpf.MapSpec `ebpf:"goakt_actor_system_spawn"`
+	GoaktActorTaken                     *ebpf.MapSpec `ebpf:"goakt_actor_taken"`
 	GoaktActorTell                      *ebpf.MapSpec `ebpf:"goakt_actor_tell"`
 	GoaktActorTellGrain                 *ebpf.MapSpec `ebpf:"goakt_actor_tell_grain"`
 	GoaktActorUprobeStorageMap          *ebpf.MapSpec `ebpf:"goakt_actor_uprobe_storage_map"`
@@ -623,6 +643,7 @@ type bpfMaps struct {
 	GoaktActorPipeTo                    *ebpf.Map `ebpf:"goakt_actor_pipe_to"`
 	GoaktActorPipeToName                *ebpf.Map `ebpf:"goakt_actor_pipe_to_name"`
 	GoaktActorProcess                   *ebpf.Map `ebpf:"goakt_actor_process"`
+	GoaktActorPutValue                  *ebpf.Map `ebpf:"goakt_actor_put_value"`
 	GoaktActorReSpawn                   *ebpf.Map `ebpf:"goakt_actor_re_spawn"`
 	GoaktActorReceiveCtxBuild           *ebpf.Map `ebpf:"goakt_actor_receive_ctx_build"`
 	GoaktActorReinstateNamed            *ebpf.Map `ebpf:"goakt_actor_reinstate_named"`
@@ -658,6 +679,7 @@ type bpfMaps struct {
 	GoaktActorSendAsync                 *ebpf.Map `ebpf:"goakt_actor_send_async"`
 	GoaktActorSendSync                  *ebpf.Map `ebpf:"goakt_actor_send_sync"`
 	GoaktActorShutdown                  *ebpf.Map `ebpf:"goakt_actor_shutdown"`
+	GoaktActorSlotEnqueued              *ebpf.Map `ebpf:"goakt_actor_slot_enqueued"`
 	GoaktActorSpawnChild                *ebpf.Map `ebpf:"goakt_actor_spawn_child"`
 	GoaktActorSpawnFromFunc             *ebpf.Map `ebpf:"goakt_actor_spawn_from_func"`
 	GoaktActorSpawnNamedFromFunc        *ebpf.Map `ebpf:"goakt_actor_spawn_named_from_func"`
@@ -668,6 +690,7 @@ type bpfMaps struct {
 	GoaktActorStop                      *ebpf.Map `ebpf:"goakt_actor_stop"`
 	GoaktActorSystemMetric              *ebpf.Map `ebpf:"goakt_actor_system_metric"`
 	GoaktActorSystemSpawn               *ebpf.Map `ebpf:"goakt_actor_system_spawn"`
+	GoaktActorTaken                     *ebpf.Map `ebpf:"goakt_actor_taken"`
 	GoaktActorTell                      *ebpf.Map `ebpf:"goakt_actor_tell"`
 	GoaktActorTellGrain                 *ebpf.Map `ebpf:"goakt_actor_tell_grain"`
 	GoaktActorUprobeStorageMap          *ebpf.Map `ebpf:"goakt_actor_uprobe_storage_map"`
@@ -705,6 +728,7 @@ func (m *bpfMaps) Close() error {
 		m.GoaktActorPipeTo,
 		m.GoaktActorPipeToName,
 		m.GoaktActorProcess,
+		m.GoaktActorPutValue,
 		m.GoaktActorReSpawn,
 		m.GoaktActorReceiveCtxBuild,
 		m.GoaktActorReinstateNamed,
@@ -740,6 +764,7 @@ func (m *bpfMaps) Close() error {
 		m.GoaktActorSendAsync,
 		m.GoaktActorSendSync,
 		m.GoaktActorShutdown,
+		m.GoaktActorSlotEnqueued,
 		m.GoaktActorSpawnChild,
 		m.GoaktActorSpawnFromFunc,
 		m.GoaktActorSpawnNamedFromFunc,
@@ -750,6 +775,7 @@ func (m *bpfMaps) Close() error {
 		m.GoaktActorStop,
 		m.GoaktActorSystemMetric,
 		m.GoaktActorSystemSpawn,
+		m.GoaktActorTaken,
 		m.GoaktActorTell,
 		m.GoaktActorTellGrain,
 		m.GoaktActorUprobeStorageMap,
@@ -865,6 +891,8 @@ type bpfPrograms struct {
 	UprobeActorSystemStopReturns                  *ebpf.Program `ebpf:"uprobe_actorSystem_Stop_Returns"`
 	UprobeDoReceive                               *ebpf.Program `ebpf:"uprobe_doReceive"`
 	UprobeDoReceiveReturns                        *ebpf.Program `ebpf:"uprobe_doReceive_Returns"`
+	UprobeGrainMailboxPut                         *ebpf.Program `ebpf:"uprobe_grainMailboxPut"`
+	UprobeGrainMailboxTake                        *ebpf.Program `ebpf:"uprobe_grainMailboxTake"`
 	UprobeGrainReceive                            *ebpf.Program `ebpf:"uprobe_grainReceive"`
 	UprobeGrainReceiveReturns                     *ebpf.Program `ebpf:"uprobe_grainReceive_Returns"`
 	UprobeHandleGrainContext                      *ebpf.Program `ebpf:"uprobe_handleGrainContext"`
@@ -876,6 +904,11 @@ type bpfPrograms struct {
 	UprobeHandleRemoteAskReturns                  *ebpf.Program `ebpf:"uprobe_handleRemoteAsk_Returns"`
 	UprobeHandleRemoteTell                        *ebpf.Program `ebpf:"uprobe_handleRemoteTell"`
 	UprobeHandleRemoteTellReturns                 *ebpf.Program `ebpf:"uprobe_handleRemoteTell_Returns"`
+	UprobeMailboxClaimReturns                     *ebpf.Program `ebpf:"uprobe_mailboxClaim_Returns"`
+	UprobeMailboxPut                              *ebpf.Program `ebpf:"uprobe_mailboxPut"`
+	UprobeMailboxPutReturns                       *ebpf.Program `ebpf:"uprobe_mailboxPut_Returns"`
+	UprobeMailboxTake                             *ebpf.Program `ebpf:"uprobe_mailboxTake"`
+	UprobeMailboxTakeReturns                      *ebpf.Program `ebpf:"uprobe_mailboxTake_Returns"`
 	UprobePidMetric                               *ebpf.Program `ebpf:"uprobe_pid_Metric"`
 	UprobePidMetricReturns                        *ebpf.Program `ebpf:"uprobe_pid_Metric_Returns"`
 	UprobePidStop                                 *ebpf.Program `ebpf:"uprobe_pid_Stop"`
@@ -1004,6 +1037,8 @@ func (p *bpfPrograms) Close() error {
 		p.UprobeActorSystemStopReturns,
 		p.UprobeDoReceive,
 		p.UprobeDoReceiveReturns,
+		p.UprobeGrainMailboxPut,
+		p.UprobeGrainMailboxTake,
 		p.UprobeGrainReceive,
 		p.UprobeGrainReceiveReturns,
 		p.UprobeHandleGrainContext,
@@ -1015,6 +1050,11 @@ func (p *bpfPrograms) Close() error {
 		p.UprobeHandleRemoteAskReturns,
 		p.UprobeHandleRemoteTell,
 		p.UprobeHandleRemoteTellReturns,
+		p.UprobeMailboxClaimReturns,
+		p.UprobeMailboxPut,
+		p.UprobeMailboxPutReturns,
+		p.UprobeMailboxTake,
+		p.UprobeMailboxTakeReturns,
 		p.UprobePidMetric,
 		p.UprobePidMetricReturns,
 		p.UprobePidStop,

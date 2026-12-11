@@ -595,6 +595,35 @@ struct {
 	__uint(max_entries, MAX_CONCURRENT);
 } goakt_actor_built SEC(".maps");
 
+// The enqueue span of the value message each goroutine is putting in a mailbox.
+// Since GoAkt v4.6.4 (actors) and v4.6.5 (grains) a local one-way message is
+// stored as values in a mailbox slot, without a context of its own. The slot
+// plays the pointer's role until the consumer takes the message out of it.
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__type(key, void *); /* goroutine */
+	__type(value, struct uprobe_data_t);
+	__uint(max_entries, MAX_CONCURRENT);
+} goakt_actor_put_value SEC(".maps");
+
+// The enqueue span of each value message waiting in a mailbox, keyed by slot.
+// Separate from goakt_actor_enqueued, whose keys are context pointers.
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__type(key, u64); /* *mailboxSlot or *grainMailboxSlot */
+	__type(value, struct span_context);
+	__uint(max_entries, MAX_ENQUEUED_MESSAGES);
+} goakt_actor_slot_enqueued SEC(".maps");
+
+// The enqueue span of the value message each dispatcher worker is taking out
+// of its slot, until take returns the context the message is handled with.
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__type(key, u64); /* goroutine */
+	__type(value, struct span_context);
+	__uint(max_entries, MAX_CONCURRENT);
+} goakt_actor_taken SEC(".maps");
+
 // continues_build reports whether doReceive for msg follows the build call
 // this goroutine made for it. It stays true until doReceive returns, so a
 // restarted doReceive is recognized again.
@@ -1015,6 +1044,103 @@ SEC("uprobe/receiveContextBuild_Returns")
 int uprobe_receiveContextBuild_Returns(struct pt_regs *ctx) {
 	void *key = (void *)GOROUTINE(ctx);
 	finish_span_and_output(ctx, key, &goakt_actor_receive_ctx_build);
+	return 0;
+}
+
+// --- (*embeddedMailbox).put / (*embeddedGrainMailbox).put ---
+// Enqueue of a value message: neither build nor doReceive (receive for grains)
+// runs for it, so this is its "actor.doReceive" / "grain.doReceive" span.
+static __always_inline int start_put_value(struct pt_regs *ctx, u8 event_type) {
+	void *key = (void *)GOROUTINE(ctx);
+	if (actor_reentered(ctx, &goakt_actor_put_value, key)) {
+		return 0;
+	}
+
+	u32 map_id = 0;
+	struct uprobe_data_t *uprobe_data =
+		bpf_map_lookup_elem(&goakt_actor_uprobe_storage_map, &map_id);
+	if (uprobe_data == NULL) {
+		return 0;
+	}
+
+	start_span_and_store(ctx, key, uprobe_data, event_type, &goakt_actor_put_value, 2, 0,
+			     true);
+	return 0;
+}
+
+SEC("uprobe/mailboxPut")
+int uprobe_mailboxPut(struct pt_regs *ctx) {
+	return start_put_value(ctx, EVENT_TYPE_DO_RECEIVE);
+}
+
+SEC("uprobe/grainMailboxPut")
+int uprobe_grainMailboxPut(struct pt_regs *ctx) {
+	return start_put_value(ctx, EVENT_TYPE_GRAIN_DO_RECEIVE);
+}
+
+SEC("uprobe/mailboxPut_Returns")
+int uprobe_mailboxPut_Returns(struct pt_regs *ctx) {
+	void *key = (void *)GOROUTINE(ctx);
+	finish_span_and_output(ctx, key, &goakt_actor_put_value);
+	return 0;
+}
+
+// --- claim returns the slot put is about to fill. --- The consumer cannot read
+// the slot before put publishes it, so the record is always there in time.
+// Enqueue claims slots too, for messages that keep their own context; no put is
+// active then. The slot may still hold the record of a message that was never
+// taken, since a stopped actor's mailbox is dropped with its messages and its
+// memory reused, so that record is removed.
+SEC("uprobe/mailboxClaim_Returns")
+int uprobe_mailboxClaim_Returns(struct pt_regs *ctx) {
+	void *key = (void *)GOROUTINE(ctx);
+	u64 slot = (u64)get_argument(ctx, 1);
+	struct uprobe_data_t *put = bpf_map_lookup_elem(&goakt_actor_put_value, &key);
+	if (put == NULL) {
+		bpf_map_delete_elem(&goakt_actor_slot_enqueued, &slot);
+		return 0;
+	}
+
+	bpf_map_update_elem(&goakt_actor_slot_enqueued, &slot, &put->span.sc, BPF_ANY);
+	return 0;
+}
+
+// --- take empties a slot into the context its message is handled with. ---
+// The entry probe has the slot and the return probe the context. The record
+// leaves the slot on entry, before producers can claim the slot again.
+static __always_inline int take_slot(struct pt_regs *ctx, u64 slot) {
+	struct span_context *enqueue_sc = bpf_map_lookup_elem(&goakt_actor_slot_enqueued, &slot);
+	if (enqueue_sc == NULL) {
+		return 0;
+	}
+
+	u64 key = (u64)GOROUTINE(ctx);
+	bpf_map_update_elem(&goakt_actor_taken, &key, enqueue_sc, BPF_ANY);
+	bpf_map_delete_elem(&goakt_actor_slot_enqueued, &slot);
+	return 0;
+}
+
+SEC("uprobe/mailboxTake")
+int uprobe_mailboxTake(struct pt_regs *ctx) {
+	return take_slot(ctx, (u64)get_argument(ctx, 2));
+}
+
+SEC("uprobe/grainMailboxTake")
+int uprobe_grainMailboxTake(struct pt_regs *ctx) {
+	return take_slot(ctx, (u64)get_argument(ctx, 3));
+}
+
+SEC("uprobe/mailboxTake_Returns")
+int uprobe_mailboxTake_Returns(struct pt_regs *ctx) {
+	u64 key = (u64)GOROUTINE(ctx);
+	struct span_context *enqueue_sc = bpf_map_lookup_elem(&goakt_actor_taken, &key);
+	if (enqueue_sc == NULL) {
+		return 0;
+	}
+
+	u64 msg = (u64)get_argument(ctx, 1);
+	bpf_map_update_elem(&goakt_actor_enqueued, &msg, enqueue_sc, BPF_ANY);
+	bpf_map_delete_elem(&goakt_actor_taken, &key);
 	return 0;
 }
 
