@@ -60,10 +60,10 @@ docker run --rm \
   --cap-add SYS_PTRACE --cap-add SYS_ADMIN --cap-add BPF --cap-add PERFMON \
   --pid=container:YOUR_GOAKT_APP \
   -e OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 \
-  ghcr.io/tochemey/goakt-ebpf:1.0.0 -pid 1
+  ghcr.io/tochemey/goakt-ebpf:VERSION -pid 1
 ```
 
-Image tags match release versions without the `v` prefix (`1.0.0`, not `v1.0.0`).
+Here and in the examples below, replace `VERSION` with a version from the [releases page](https://github.com/Tochemey/goakt-ebpf/releases), without the `v` prefix. There is no `latest` tag.
 
 ### Bare metal
 
@@ -74,7 +74,7 @@ Build the binary on Linux, or copy it out of the image, then point it at your ap
 go build -o goakt-ebpf ./cmd/cli/...
 
 # Or copy the binary out of the image
-docker run --rm --entrypoint cat ghcr.io/tochemey/goakt-ebpf:1.0.0 \
+docker run --rm --entrypoint cat ghcr.io/tochemey/goakt-ebpf:VERSION \
   /usr/local/bin/goakt-ebpf > goakt-ebpf && chmod +x goakt-ebpf
 
 # Run
@@ -125,7 +125,7 @@ services:
     image: your-goakt-app:latest
 
   goakt-ebpf:
-    image: ghcr.io/tochemey/goakt-ebpf:1.0.0
+    image: ghcr.io/tochemey/goakt-ebpf:VERSION
     user: root
     cap_add: [SYS_PTRACE, SYS_ADMIN, BPF, PERFMON]
     pid: "container:goakt-app"
@@ -147,7 +147,7 @@ spec:
     - name: goakt-app
       image: your-goakt-app:latest
     - name: goakt-ebpf
-      image: ghcr.io/tochemey/goakt-ebpf:1.0.0
+      image: ghcr.io/tochemey/goakt-ebpf:VERSION
       args: ["-exe", "/path/to/your-goakt-app"]
       securityContext:
         runAsUser: 0
@@ -234,7 +234,7 @@ The compiled eBPF programs are committed, so on Linux a plain Go build is enough
 go build -o goakt-ebpf ./cmd/cli/...
 ```
 
-To stamp a version into the binary, add `-ldflags "-X github.com/tochemey/goakt-ebpf/internal/instrumentation.Version=1.0.0"`; without it the agent reports `dev`.
+To stamp a version into the binary, add `-ldflags "-X github.com/tochemey/goakt-ebpf/internal/instrumentation.Version=VERSION"`; without it the agent reports `dev`.
 
 If you change the eBPF C code, regenerate the programs. Generation needs Linux, so on macOS and Windows the Make targets run it in Docker:
 
