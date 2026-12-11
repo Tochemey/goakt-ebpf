@@ -4,11 +4,14 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/otel/trace"
 
 	instcontext "github.com/tochemey/goakt-ebpf/internal/instrumentation/context"
+	"github.com/tochemey/goakt-ebpf/internal/instrumentation/probe"
+	"github.com/tochemey/goakt-ebpf/internal/process"
 )
 
 func TestProcessEventUsesProbeResolvedParent(t *testing.T) {
@@ -200,4 +203,67 @@ func TestProcessEventNamesEveryEventType(t *testing.T) {
 func TestNew(t *testing.T) {
 	p := New(slog.Default(), "test")
 	require.Equal(t, pkg, p.Manifest().ID.InstrumentedPkg)
+}
+
+func TestSinceGoAkt(t *testing.T) {
+	cases := []struct {
+		version      string
+		actor, grain bool
+	}{
+		{"4.6.3", false, false},
+		{"4.6.4", true, false},
+		{"4.6.5-0.20261201000000-abcdefabcdef", true, true},
+		{"4.6.5", true, true},
+		{"4.6.8", true, true},
+		{process.VerDevel.String(), true, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.version, func(t *testing.T) {
+			version := semver.MustParse(tc.version)
+			require.Equal(t, tc.actor, valueMailbox[0].Constraints.Check(version))
+			require.Equal(t, tc.grain, valueGrainMailbox[0].Constraints.Check(version))
+		})
+	}
+
+	require.Panics(t, func() { sinceGoAkt("not a version") })
+}
+
+// TestUprobesUseExistingPrograms catches a probe naming a program the compiled
+// eBPF object lacks, which would otherwise only show when attaching.
+func TestUprobesUseExistingPrograms(t *testing.T) {
+	producer, ok := New(slog.Default(), "test").(*probe.SpanProducer[bpfObjects, event])
+	require.True(t, ok)
+
+	spec, err := loadBpf()
+	require.NoError(t, err)
+
+	for _, up := range producer.Uprobes {
+		for _, program := range []string{up.EntryProbe, up.ReturnProbe} {
+			if program != "" {
+				require.Contains(t, spec.Programs, program, up.Sym)
+			}
+		}
+	}
+}
+
+// TestDroppableSymbolsAreOptional covers functions the linker leaves out of some
+// applications: a mandatory probe on one keeps the agent from attaching.
+func TestDroppableSymbolsAreOptional(t *testing.T) {
+	producer, ok := New(slog.Default(), "test").(*probe.SpanProducer[bpfObjects, event])
+	require.True(t, ok)
+
+	modes := make(map[string]probe.FailureMode, len(producer.Uprobes))
+	for _, up := range producer.Uprobes {
+		modes[up.Sym] = up.FailureMode
+	}
+
+	for _, fn := range []string{
+		"(*PID).Tell",
+		"(*actorSystem).remoteTellGrain",
+		"(*actorSystem).remoteAskGrain",
+	} {
+		require.Contains(t, modes, pkg+"."+fn)
+		require.NotEqual(t, probe.FailureModeError, modes[pkg+"."+fn], fn)
+	}
 }

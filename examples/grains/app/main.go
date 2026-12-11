@@ -228,7 +228,8 @@ func (g *counterGrain) OnReceive(ctx *actor.GrainContext) {
 
 		// Grain-to-grain send: delegates to actorSystem.TellGrain, so the
 		// agent emits a nested grain.tell → grain.doReceive → grain.process.
-		if err := ctx.TellGrain(g.audit, "count-changed"); err != nil {
+		// One-way messages take their own path through the grain mailbox.
+		if err := ctx.TellGrain(g.audit, "count-changed", actor.WithOneWay()); err != nil {
 			ctx.Err(err)
 			return
 		}

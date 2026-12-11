@@ -10,6 +10,7 @@ package actor
 import (
 	"log/slog"
 
+	"github.com/Masterminds/semver/v3"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/otel/attribute"
@@ -104,6 +105,29 @@ const (
 	eventTypeAskGrain                  = 66
 )
 
+// Releases from which GoAkt stores local one-way messages in the mailbox as
+// values, which its probes need. The -0 suffix admits pre-releases.
+var (
+	valueMailbox      = sinceGoAkt("4.6.4-0")
+	valueGrainMailbox = sinceGoAkt("4.6.5-0")
+)
+
+// sinceGoAkt limits a probe to GoAkt version and later. Older releases lack the
+// function, so skipping it there is not worth a warning. A development build has
+// no release to compare and is taken to be recent.
+func sinceGoAkt(version string) []probe.PackageConstraints {
+	constraints, err := semver.NewConstraint(">= " + version + " || =" + process.VerDevel.String())
+	if err != nil {
+		panic(err)
+	}
+
+	return []probe.PackageConstraints{{
+		Package:     "github.com/tochemey/goakt/v4",
+		Constraints: constraints,
+		FailureMode: probe.FailureModeIgnore,
+	}}
+}
+
 // New returns a new [probe.Probe] for GoAkt actor instrumentation (all targets).
 func New(logger *slog.Logger, version string) probe.Probe {
 	id := probe.ID{
@@ -182,6 +206,30 @@ func New(logger *slog.Logger, version string) probe.Probe {
 					FailureMode: probe.FailureModeWarn,
 				},
 				{
+					// Since GoAkt v4.6.4 a local Tell is stored as values in a
+					// mailbox slot: neither build nor doReceive runs for it. put
+					// is its enqueue, and claim and take follow the slot to the
+					// context the message is handled with.
+					Sym:                "github.com/tochemey/goakt/v4/actor.(*embeddedMailbox).put",
+					EntryProbe:         "uprobe_mailboxPut",
+					ReturnProbe:        "uprobe_mailboxPut_Returns",
+					PackageConstraints: valueMailbox,
+					FailureMode:        probe.FailureModeWarn,
+				},
+				{
+					Sym:                "github.com/tochemey/goakt/v4/actor.(*embeddedMailbox).claim",
+					ReturnProbe:        "uprobe_mailboxClaim_Returns",
+					PackageConstraints: valueMailbox,
+					FailureMode:        probe.FailureModeWarn,
+				},
+				{
+					Sym:                "github.com/tochemey/goakt/v4/actor.(*embeddedMailbox).take",
+					EntryProbe:         "uprobe_mailboxTake",
+					ReturnProbe:        "uprobe_mailboxTake_Returns",
+					PackageConstraints: valueMailbox,
+					FailureMode:        probe.FailureModeWarn,
+				},
+				{
 					// handleRemoteTell is a one-line wrapper in current
 					// GoAkt and is typically inlined; the real body is
 					// handleRemoteTellHeld.
@@ -221,6 +269,28 @@ func New(logger *slog.Logger, version string) probe.Probe {
 					EntryProbe:  "uprobe_grainReceive",
 					ReturnProbe: "uprobe_grainReceive_Returns",
 					FailureMode: probe.FailureModeWarn,
+				},
+				{
+					// Since GoAkt v4.6.5 a local one-way TellGrain is stored as
+					// values too, and does not go through receive.
+					Sym:                "github.com/tochemey/goakt/v4/actor.(*embeddedGrainMailbox).put",
+					EntryProbe:         "uprobe_grainMailboxPut",
+					ReturnProbe:        "uprobe_mailboxPut_Returns",
+					PackageConstraints: valueGrainMailbox,
+					FailureMode:        probe.FailureModeWarn,
+				},
+				{
+					Sym:                "github.com/tochemey/goakt/v4/actor.(*embeddedGrainMailbox).claim",
+					ReturnProbe:        "uprobe_mailboxClaim_Returns",
+					PackageConstraints: valueGrainMailbox,
+					FailureMode:        probe.FailureModeWarn,
+				},
+				{
+					Sym:                "github.com/tochemey/goakt/v4/actor.(*embeddedGrainMailbox).take",
+					EntryProbe:         "uprobe_grainMailboxTake",
+					ReturnProbe:        "uprobe_mailboxTake_Returns",
+					PackageConstraints: valueGrainMailbox,
+					FailureMode:        probe.FailureModeWarn,
 				},
 				{
 					// Actual grain handling on a dispatcher worker; the
@@ -347,9 +417,21 @@ func New(logger *slog.Logger, version string) probe.Probe {
 					FailureMode: probe.FailureModeWarn,
 				},
 				{
+					// A wrapper since GoAkt v4.6.4, usually inlined and then
+					// dropped by the linker; tell below covers it.
 					Sym:         "github.com/tochemey/goakt/v4/actor.(*PID).Tell",
 					EntryProbe:  "uprobe_Tell",
 					ReturnProbe: "uprobe_Tell_Returns",
+					FailureMode: probe.FailureModeIgnore,
+				},
+				{
+					// Since GoAkt v4.6.4 ReceiveContext.Tell calls tell directly.
+					// Under (*PID).Tell it is a nested call of the same span.
+					Sym:                "github.com/tochemey/goakt/v4/actor.(*PID).tell",
+					EntryProbe:         "uprobe_Tell",
+					ReturnProbe:        "uprobe_Tell_Returns",
+					PackageConstraints: valueMailbox,
+					FailureMode:        probe.FailureModeWarn,
 				},
 				{
 					Sym:         "github.com/tochemey/goakt/v4/actor.(*PID).Ask",
@@ -417,6 +499,15 @@ func New(logger *slog.Logger, version string) probe.Probe {
 					FailureMode: probe.FailureModeWarn,
 				},
 				{
+					// Since GoAkt v4.6.4 ReceiveContext.BatchTell calls batchTell
+					// directly, as ReceiveContext.Tell does tell.
+					Sym:                "github.com/tochemey/goakt/v4/actor.(*PID).batchTell",
+					EntryProbe:         "uprobe_BatchTell",
+					ReturnProbe:        "uprobe_BatchTell_Returns",
+					PackageConstraints: valueMailbox,
+					FailureMode:        probe.FailureModeWarn,
+				},
+				{
 					Sym:         "github.com/tochemey/goakt/v4/actor.(*PID).BatchAsk",
 					EntryProbe:  "uprobe_BatchAsk",
 					ReturnProbe: "uprobe_BatchAsk_Returns",
@@ -467,19 +558,32 @@ func New(logger *slog.Logger, version string) probe.Probe {
 					ReturnProbe: "uprobe_remoteTellHandler_Returns",
 				},
 				{
+					// Since GoAkt v4.6.4 tells coalesced by the sending node
+					// arrive here instead of in remoteTellHandler.
+					Sym:                "github.com/tochemey/goakt/v4/actor.(*actorSystem).duplexRemoteTellBatch",
+					EntryProbe:         "uprobe_remoteTellHandler",
+					ReturnProbe:        "uprobe_remoteTellHandler_Returns",
+					PackageConstraints: valueMailbox,
+					FailureMode:        probe.FailureModeWarn,
+				},
+				{
 					Sym:         "github.com/tochemey/goakt/v4/actor.(*actorSystem).remoteAskHandler",
 					EntryProbe:  "uprobe_remoteAskHandler",
 					ReturnProbe: "uprobe_remoteAskHandler_Returns",
 				},
 				{
+					// The linker drops it from applications that send to no grain.
 					Sym:         "github.com/tochemey/goakt/v4/actor.(*actorSystem).remoteTellGrain",
 					EntryProbe:  "uprobe_remoteTellGrain",
 					ReturnProbe: "uprobe_remoteTellGrain_Returns",
+					FailureMode: probe.FailureModeWarn,
 				},
 				{
+					// The linker drops it from applications that send to no grain.
 					Sym:         "github.com/tochemey/goakt/v4/actor.(*actorSystem).remoteAskGrain",
 					EntryProbe:  "uprobe_remoteAskGrain",
 					ReturnProbe: "uprobe_remoteAskGrain_Returns",
+					FailureMode: probe.FailureModeWarn,
 				},
 				{
 					Sym:         "github.com/tochemey/goakt/v4/actor.(*actorSystem).remoteLookupHandler",
